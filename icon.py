@@ -3,6 +3,7 @@ from machine import Pin, Timer
 from time import sleep
 from os import listdir
 import gc
+import sys
 
 class Icon():
     """ Models an icon and all the properties it requires """
@@ -471,7 +472,7 @@ class Event():
 #         oled.blit(fbuf, 0, 16)
         display.show()
 #         oled.show()
-        sleep(2)
+        sleep(1)  # was 2s - still readable, but blocks buttons/watchdog less
     
     def tick(self):
         """ Progresses the animation on frame """
@@ -504,7 +505,14 @@ class Event():
         """ Internal method to handle the timer callback """
         if self.__callback:
 #             print("Timer completed, executing callback.")
-            self.__callback()
+            try:
+                self.__callback()
+            except Exception as e:
+                # This runs on the scheduler, outside the main loop's own
+                # try/except, so a bug here needs its own guard or it can
+                # leave this Event stuck mid-update.
+                print("timer callback error:", self.name)
+                sys.print_exception(e)
 #         else:
 #             print("Timer complete, but no callback")
         self.done = True

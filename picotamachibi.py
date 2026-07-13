@@ -1,9 +1,16 @@
 # from icons import food_icon
-from machine import I2C, Pin
+from machine import I2C, Pin, WDT
 from gui.ssd1306 import *
 from icon import Animate, Icon, Toolbar, Button, Event, GameState
 from time import sleep
 import framebuf
+import sys
+
+# Hardware watchdog: if the main loop ever stops feeding this (a true
+# hang - I2C lockup, infinite loop, etc), the board force-reboots on its
+# own instead of sitting frozen forever. On this ESP8266 build the SDK
+# only accepts exactly 5000ms - it's not a configurable range.
+wdt = WDT(timeout=5000)
 
 # Not every MicroPython port ships randint (ESP8266's random module only
 # has getrandbits/seed), so fall back to building it ourselves.
@@ -303,31 +310,41 @@ baby.set = True
 
 # Main Game Loop
 while True:
-    key = ' '
+    wdt.feed()  # hardware watchdog: skipping this for 5s force-reboots the board
+
+    try:
+        key = ' '
 #     baby.animate(oled)
 
-    if not gamestate.states["cancel"]:
-        tb.unselect(index, oled)
-        
-    if button_a.is_pressed:
-        index += 1
-        if index == 7:
-            index = 0
-        gamestate.states["cancel"] = False
-        
-    if button_x.is_pressed:
-        gamestate.states["cancel"] = True
-        index = -1
-    
-    if not gamestate.states["cancel"]:
-        tb.select(index, oled)
+        if not gamestate.states["cancel"]:
+            tb.unselect(index, oled)
 
-    if button_b.is_pressed:
-        do_toolbar_stuff()
-    
-    tb.show(oled)
-    update_gamestate()
-    draw_stats()
-    oled.show()
+        if button_a.is_pressed:
+            index += 1
+            if index == 7:
+                index = 0
+            gamestate.states["cancel"] = False
+
+        if button_x.is_pressed:
+            gamestate.states["cancel"] = True
+            index = -1
+
+        if not gamestate.states["cancel"]:
+            tb.select(index, oled)
+
+        if button_b.is_pressed:
+            do_toolbar_stuff()
+
+        tb.show(oled)
+        update_gamestate()
+        draw_stats()
+        oled.show()
+    except Exception as e:
+        # A bug in one frame shouldn't kill the whole pet - log it and
+        # keep looping. The watchdog above is the last-resort backstop
+        # for hangs this can't catch (e.g. a blocked I2C call).
+        print("frame error:")
+        sys.print_exception(e)
+
     sleep(0.05)
     
