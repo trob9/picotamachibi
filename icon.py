@@ -464,7 +464,10 @@ class Event():
         # show sprite
         # show message
 
-        fbuf = framebuf.FrameBuffer(bytearray(128 * 48 * 1), 128, 48, framebuf.MONO_HLSB)
+        # MONO_HLSB packs 8 pixels/byte - the old "* 1" allocated 8x too much
+        # (6144 bytes instead of 768), which is what was crashing every popup
+        # with MemoryError. Same bug pattern as the Toolbar buffer fix.
+        fbuf = framebuf.FrameBuffer(bytearray(128 * 48 // 8), 128, 48, framebuf.MONO_HLSB)
         fbuf.rect(0,0,128,48, 1)
         fbuf.blit(self.sprite.image, 5, 10)
         fbuf.text(self.message, 32, 18)
