@@ -74,14 +74,17 @@ class Icon():
 class Toolbar():
     """ Models the toolbar """
     __icon_array = []
-    __framebuf = framebuf.FrameBuffer(bytearray(160*64*1), 160, 16, framebuf.MONO_HLSB)
+    # MONO_HLSB packs 8 pixels/byte, so a 160x16 buffer only needs
+    # (160*16)/8 bytes. The old 160*64*8 allocation asked for 80KB, which
+    # is more RAM than an ESP8266 has free in total.
+    __framebuf = framebuf.FrameBuffer(bytearray(160*16//8), 160, 16, framebuf.MONO_HLSB)
     spacer = 1
     __selected_item = None
     __selected_index = -1 # -1 means no item selected
-  
+
     def __init__(self):
         # print("building toolbar")
-        self.__framebuf = framebuf.FrameBuffer(bytearray(160*64*8), 160, 16, framebuf.MONO_HLSB)
+        self.__framebuf = framebuf.FrameBuffer(bytearray(160*16//8), 160, 16, framebuf.MONO_HLSB)
 
     def additem(self, icon):
         self.__icon_array.append(icon)
@@ -388,7 +391,7 @@ class Animate():
     @property
     def height(self):
         """ Gets the icon height """
-        return self.__width
+        return self.__height
     
     @height.setter
     def height(self, value):

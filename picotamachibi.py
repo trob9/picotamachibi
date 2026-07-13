@@ -4,13 +4,26 @@ from gui.ssd1306 import *
 from icon import Animate, Icon, Toolbar, Button, Event, GameState
 from time import sleep
 import framebuf
-from random import randint
 
-sda = Pin(0)
-scl = Pin(1)
-id = 0
+# Not every MicroPython port ships randint (ESP8266's random module only
+# has getrandbits/seed), so fall back to building it ourselves.
+import random
+try:
+    from random import randint
+except ImportError:
+    def randint(a, b):
+        return a + random.getrandbits(16) % (b - a + 1)
 
-i2c = I2C(id=id, sda=sda, scl=scl)
+def clamp(value, low=0, high=99):
+    return max(low, min(high, value))
+
+# --- Board wiring ---
+# Raspberry Pi Pico:      sda=Pin(0),  scl=Pin(1),  buttons on Pin(2,3,4)
+# ESP8266 NodeMCU (this build): sda=D2/GPIO4, scl=D1/GPIO5, buttons D5/D6/D7
+sda = Pin(4)
+scl = Pin(5)
+
+i2c = I2C(scl=scl, sda=sda)
 
 oled = SSD1306_I2C(width=128, height=64, i2c=i2c)
 oled.init_display()
@@ -62,8 +75,8 @@ def tired():
 def wakeup():
     gamestate.states["sleepiness"] = 10
     gamestate.states["sleeping"] = False
-    gamestate.states["happiness"] += 1
-    gamestate.states["health"] += 1
+    gamestate.states["happiness"] = clamp(gamestate.states["happiness"] + 1)
+    gamestate.states["health"] = clamp(gamestate.states["health"] + 1)
     babyzzz.set = False
     baby.set = True
     print("Waking up")
@@ -78,6 +91,19 @@ def poop_check():
 def clear():
     """ Clear the screen """
     oled.fill_rect(0,0,128,64,0)
+
+def draw_stats():
+    """ Show health/energy/happiness in the side margins that the baby
+    animation (x=48..96) never touches, so stats are always visible """
+    oled.fill_rect(0, 16, 46, 48, 0)
+    oled.text("HP", 0, 18)
+    oled.text(str(gamestate.states["health"]), 0, 27)
+    oled.text("NRG", 0, 40)
+    oled.text(str(gamestate.states["sleepiness"]), 0, 49)
+
+    oled.fill_rect(98, 16, 30, 48, 0)
+    oled.text("FUN", 98, 18)
+    oled.text(str(gamestate.states["happiness"]), 98, 27)
 
 def build_toolbar():
     print("building toolbar")
@@ -105,7 +131,7 @@ def do_toolbar_stuff():
         playtime.message = "He Hee"
         playtime.popup(oled)
         clear()
-        gamestate.states["happiness"] += 10
+        gamestate.states["happiness"] = clamp(gamestate.states["happiness"] + 10)
     if tb.selected_item == "toilet":
         toilet.message = "Cleaning..."
         toilet.popup(oled)
@@ -138,15 +164,19 @@ def do_toolbar_stuff():
     if tb.selected_item == "firstaid":
         firstaid.message = "Vitamins"
         firstaid.popup(oled)
-        gamestate.states["health"] += 1
+        gamestate.states["health"] = clamp(gamestate.states["health"] + 1)
         clear()
     if tb.selected_item == "heart":
-#             print("heart")
-        gamestate.states["happiness"] += 10
+        love_event.message = "<3 <3 <3"
+        love_event.popup(oled)
+        clear()
+        gamestate.states["happiness"] = clamp(gamestate.states["happiness"] + 10)
 
     if tb.selected_item == "call":
-#             print("call")
-        pass
+        call_event.message = "Hello!"
+        call_event.popup(oled)
+        clear()
+        gamestate.states["happiness"] = clamp(gamestate.states["happiness"] + 5)
 
 def unhealthy_environment():
     gamestate.states["health"] -= 1
@@ -167,14 +197,17 @@ def update_gamestate():
         baby.set = False
         eat.set = True
         eat.animate(oled)
-        if not eat.done:
-            eat.animate(oled)
-        if gamestate.states["feeding_time"] and eat.done:
+        # NOTE: `done` resets itself the moment it's read (see Animate.done),
+        # so it must only be checked once per tick - checking it twice (as
+        # the original code did) always consumed the flag before this branch
+        # could see it, and feeding_time never cleared. That's what caused
+        # the "frozen" eating animation.
+        if eat.done:
             gamestate.states["feeding_time"] = False
             energy_increase.message = "ENERGY + 1"
             energy_increase.popup(oled)
-            gamestate.states["health"] += 10
-            gamestate.states["happiness"] += 2
+            gamestate.states["health"] = clamp(gamestate.states["health"] + 10)
+            gamestate.states["happiness"] = clamp(gamestate.states["happiness"] + 2)
             
             clear()
 #             eat.unload()
@@ -225,9 +258,9 @@ def update_gamestate():
 tb = build_toolbar()
 
 # Setup buttons
-button_a = Button(2)
-button_b = Button(3)
-button_x = Button(4)
+button_a = Button(14)  # D5 - cycle toolbar
+button_b = Button(12)  # D6 - select/activate
+button_x = Button(13)  # D7 - cancel
 
 # Set toolbar index
 index = 0
@@ -245,6 +278,8 @@ sleep_time = Event(name="sleep time", sprite=lightbulb, value=1, callback=wakeup
 decrease_health = Event(name="decrease health", callback=unhealthy_environment)
 tiredness = Event(name="tiredness", callback=tired)
 playtime = Event(name="Game", sprite=game)
+love_event = Event(name="Love", sprite=heart)
+call_event = Event(name="Call", sprite=call)
 # poop_event.timer = 3
 # poop_event.timer_ms = 1
 
@@ -285,8 +320,9 @@ while True:
     if button_b.is_pressed:
         do_toolbar_stuff()
     
-    tb.show(oled) 
-    update_gamestate()   
+    tb.show(oled)
+    update_gamestate()
+    draw_stats()
     oled.show()
     sleep(0.05)
     
