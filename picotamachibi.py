@@ -189,9 +189,14 @@ def unhealthy_environment():
         gamestate.states["happiness"] = 0
     gamestate.states["unwell"] = False 
 
-def update_gamestate():
+_tick = 0
 
-    print(gamestate)
+def update_gamestate():
+    global _tick
+    _tick += 1
+    if _tick % 20 == 0:  # ~once/sec instead of every 50ms - the constant
+        print(gamestate)  # spam was flooding the serial line and made every
+                           # USB reconnect (mpremote, flashing, etc.) flaky
     if gamestate.states["feeding_time"]:
         babyzzz.set = False
         baby.set = False
