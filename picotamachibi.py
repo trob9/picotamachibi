@@ -1,9 +1,22 @@
 # from icons import food_icon
+#
+# ESP8266 deploy note: this file must be precompiled before flashing.
+# The ESP8266 only has ~36KB free RAM, and MicroPython compiles a .py
+# file's source into bytecode at import time - once this file grew past
+# ~400 lines (adding the watchdog/animations), that compile step alone
+# started throwing MemoryError before a single line of the game ever ran.
+# Fix: compile ahead of time and let the board import bytecode directly.
+#
+#   cp picotamachibi.py game.py && mpy-cross game.py -o game.mpy
+#   mpremote cp game.mpy :game.mpy
+#   mpremote cp main.py :main.py   # the 1-line "import game" stub
+#
 from machine import I2C, Pin, WDT
 from gui.ssd1306 import *
 from icon import Animate, Icon, Toolbar, Button, Event, GameState
-from time import sleep
+from time import sleep, sleep_ms
 import framebuf
+import math
 import sys
 
 # Hardware watchdog: if the main loop ever stops feeding this (a true
@@ -112,6 +125,94 @@ def draw_stats():
     oled.text("FUN", 98, 18)
     oled.text(str(gamestate.states["happiness"]), 98, 27)
 
+# --- Procedural feedback animations ---
+# Every toolbar action used to show a static text popup (a MemoryError trap
+# on this board, see the icon.py fix). These replace that with tiny shapes
+# drawn frame-by-frame straight to the framebuffer - same trick as the
+# smiley-face test, so there are no extra sprite assets or RAM cost beyond
+# a handful of draw calls.
+
+def _play(frame_fn, n=8, delay=70):
+    """ Clear the popup area, draw n procedural frames, then clear again """
+    for i in range(n):
+        wdt.feed()
+        oled.fill_rect(0, 16, 128, 48, 0)
+        frame_fn(i)
+        oled.show()
+        sleep_ms(delay)
+    oled.fill_rect(0, 16, 128, 48, 0)
+
+def _anim_yum(i):
+    """ Food finished: a ring pulsing outward """
+    r = 2 + i * 3
+    oled.ellipse(64, 40, r, r, 1)
+
+def _anim_game(i):
+    """ Play: a ball bouncing along the ground """
+    bounce = (0, -4, -8, -12, -8, -4, 0, 0)
+    cx = 40 + i * 6
+    cy = 44 + bounce[i % 8]
+    oled.fill_rect(20, 54, 88, 1, 1)
+    oled.ellipse(cx, cy, 5, 5, 1, True)
+
+def _anim_firstaid(i):
+    """ First aid: a flashing plus sign """
+    if i % 2 == 0:
+        oled.fill_rect(59, 24, 10, 28, 1)
+        oled.fill_rect(50, 33, 28, 10, 1)
+
+def _anim_heart(i):
+    """ Love: a heart pulsing bigger then smaller """
+    sizes = (4, 6, 8, 10, 10, 8, 6, 4)
+    r = sizes[i % 8]
+    cx, cy = 64, 36
+    half = r // 2
+    oled.ellipse(cx - half, cy, half, half, 1, True)
+    oled.ellipse(cx + half, cy, half, half, 1, True)
+    for row in range(r):
+        w = r * 2 - row * 2
+        if w <= 0:
+            break
+        oled.fill_rect(cx - w // 2, cy + row, w, 1, 1)
+
+def _anim_call(i):
+    """ Call: a phone with expanding ring waves """
+    cx, cy = 64, 40
+    oled.fill_rect(cx - 6, cy - 10, 12, 20, 1)
+    for k in range(1, (i % 4) + 1):
+        r = 10 + k * 6
+        oled.ellipse(cx, cy, r, r, 1, False)
+
+def _anim_sleep(i):
+    """ Going to sleep: a crescent moon plus growing zzz's """
+    cx, cy = 60, 36
+    oled.ellipse(cx, cy, 12, 12, 1, True)
+    oled.ellipse(cx + 6, cy - 4, 10, 10, 0, True)
+    for k in range((i % 3) + 1):
+        oled.text("z", 78 + k * 6, 26 - k * 6, 1)
+
+def _anim_wake(i):
+    """ Waking up: a sun with growing rays """
+    cx, cy = 64, 38
+    oled.ellipse(cx, cy, 8, 8, 1, True)
+    for a in range(0, 360, 45):
+        rad = math.radians(a)
+        x1 = int(cx + 11 * math.cos(rad))
+        y1 = int(cy + 11 * math.sin(rad))
+        x2 = int(cx + (14 + i) * math.cos(rad))
+        y2 = int(cy + (14 + i) * math.sin(rad))
+        oled.line(x1, y1, x2, y2, 1)
+
+def _anim_clean(i):
+    """ Toilet: an expanding cleaning-sparkle starburst """
+    cx, cy = 64, 38
+    for k in range(8):
+        rad = math.radians(k * 45 + i * 10)
+        length = 6 + i * 2
+        x2 = int(cx + length * math.cos(rad))
+        y2 = int(cy + length * math.sin(rad))
+        oled.line(cx, cy, x2, y2, 1)
+
 def build_toolbar():
     print("building toolbar")
     toolbar = Toolbar()
@@ -135,13 +236,11 @@ def do_toolbar_stuff():
             
     if tb.selected_item == "game":
         print("game")
-        playtime.message = "He Hee"
-        playtime.popup(oled)
+        _play(_anim_game)
         clear()
         gamestate.states["happiness"] = clamp(gamestate.states["happiness"] + 10)
     if tb.selected_item == "toilet":
-        toilet.message = "Cleaning..."
-        toilet.popup(oled)
+        _play(_anim_clean)
         poopy.set = False
         baby.set = True
         clear()
@@ -154,8 +253,7 @@ def do_toolbar_stuff():
             baby.set = False
             babyzzz.set = True
 #             babyzzz.load()
-            sleep_time.message = "Night Night"
-            sleep_time.popup(oled)
+            _play(_anim_sleep)
             clear()
             sleep_time.start(SLEEP_DURATION * 1000) # sleep for 1 second
 
@@ -164,24 +262,20 @@ def do_toolbar_stuff():
             gamestate.states["sleeping"] = False
             babyzzz.set = False
             baby.set = True
-            sleep_time.message = "Morning"
-            sleep_time.popup(oled)
+            _play(_anim_wake)
             clear()
         print("lightbulb")
     if tb.selected_item == "firstaid":
-        firstaid.message = "Vitamins"
-        firstaid.popup(oled)
+        _play(_anim_firstaid)
         gamestate.states["health"] = clamp(gamestate.states["health"] + 1)
         clear()
     if tb.selected_item == "heart":
-        love_event.message = "<3 <3 <3"
-        love_event.popup(oled)
+        _play(_anim_heart)
         clear()
         gamestate.states["happiness"] = clamp(gamestate.states["happiness"] + 10)
 
     if tb.selected_item == "call":
-        call_event.message = "Hello!"
-        call_event.popup(oled)
+        _play(_anim_call)
         clear()
         gamestate.states["happiness"] = clamp(gamestate.states["happiness"] + 5)
 
@@ -216,8 +310,7 @@ def update_gamestate():
         # the "frozen" eating animation.
         if eat.done:
             gamestate.states["feeding_time"] = False
-            energy_increase.message = "ENERGY + 1"
-            energy_increase.popup(oled)
+            _play(_anim_yum)
             gamestate.states["health"] = clamp(gamestate.states["health"] + 10)
             gamestate.states["happiness"] = clamp(gamestate.states["happiness"] + 2)
             
@@ -280,20 +373,14 @@ index = 0
 # Set the toolbar
 tb.select(index, oled)
 
-# Set up Events
-energy_increase = Event(name="Increase Energy", sprite=heart, value=1)
-firstaid = Event(name="First Aid", sprite=firstaid, value=0)
-toilet = Event(name="Toilet", sprite=toilet, value=0)
+# Set up Events. Note: firstaid/toilet used to get reassigned here from
+# Icon to Event (for the old text popups) - now that feedback is procedural
+# animation instead, they stay as the Icons the toolbar actually needs.
 poop_event = Event(name="poop time", sprite=toilet, callback=poop_check)
 poop_event.start(randint(POOP_MIN * 1000, POOP_MAX * 1000))
 sleep_time = Event(name="sleep time", sprite=lightbulb, value=1, callback=wakeup)
 decrease_health = Event(name="decrease health", callback=unhealthy_environment)
 tiredness = Event(name="tiredness", callback=tired)
-playtime = Event(name="Game", sprite=game)
-love_event = Event(name="Love", sprite=heart)
-call_event = Event(name="Call", sprite=call)
-# poop_event.timer = 3
-# poop_event.timer_ms = 1
 
 baby.loop(no=-1)
 poopy.bounce()
